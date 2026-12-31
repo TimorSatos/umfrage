@@ -244,6 +244,10 @@ select, input {
 #scoreboard .pb-note { color:#fbbf24; font-size:14px; }
 #scoreboard .pb-error { color:#fca5a5; }
 
+
+#scoreboard button:disabled { opacity:.55; cursor:wait; filter:none; transform:none; }
+#scoreboard .pb-busy { color:#fbbf24; font-size:14px; margin-top:8px; }
+#scoreboard #pbPlayers { display:flex; flex-direction:column; }
 </style>
 </head>
 
@@ -387,14 +391,14 @@ select, input {
         <button class="back" onclick="backToMenu();">← Zurück</button>
         <h2>🏆 Punkteboard</h2>
         <p>Erstelle ein Spiel oder tritt mit einer Spiel-ID bei.</p>
-        <div id="pbStatus" class="status">Verbinde mit Firebase …</div>
+        <div id="pbStatus" class="status" role="status" aria-live="polite">Verbinde mit Firebase …</div>
 
         <div id="pbLobby" class="pb-grid">
             <div class="pb-panel">
                 <h3>🎮 Neues Spiel erstellen</h3>
                 <label for="pbHostName">Dein Spielername</label>
                 <input id="pbHostName" maxlength="24" placeholder="z. B. Tim">
-                <button class="big-button" type="button" onclick="window.pbCreateGame()">Spiel erstellen</button>
+                <button class="big-button" type="button" id="pbCreateButton" onclick="window.pbCreateGame()">Spiel erstellen</button>
             </div>
             <div class="pb-panel">
                 <h3>🚪 Spiel beitreten</h3>
@@ -402,7 +406,7 @@ select, input {
                 <input id="pbJoinCode" maxlength="8" placeholder="z. B. A7K92B3C" autocomplete="off">
                 <label for="pbJoinName">Dein Spielername</label>
                 <input id="pbJoinName" maxlength="24" placeholder="Dein Name">
-                <button class="big-button" type="button" onclick="window.pbJoinGame()">Beitreten</button>
+                <button class="big-button" type="button" id="pbJoinButton" onclick="window.pbJoinGame()">Beitreten</button>
             </div>
         </div>
 
@@ -419,6 +423,7 @@ select, input {
                 <h3>Mein Punktestand</h3>
                 <div class="result-number" id="pbMyScore">0</div>
                 <div class="pb-muted" id="pbMyName"></div>
+                <div id="pbMyPending" class="pb-busy" aria-live="polite"></div>
                 <div id="pbMyControls" class="pb-hidden">
                     <div id="pbQuickControls" class="pb-row" style="margin-top:12px">
                         <button class="pb-btn-small pb-danger" type="button" onclick="window.pbChangeOwn(-5)">−5</button>
@@ -441,7 +446,7 @@ select, input {
                 <label><input type="checkbox" id="pbAllowQuickEdit"> Schnellbuttons (−5, −1, +1, +5) erlauben</label>
                 <label><input type="checkbox" id="pbAllowFreeEdit"> Freie Punkteeingabe erlauben</label>
                 <p class="pb-muted" id="pbSettingsStatus" aria-live="polite">Einstellungen werden automatisch gespeichert.</p>
-                <button class="pb-btn-small pb-danger" type="button" onclick="window.pbResetScores()">Alle Punkte auf 0 setzen</button>
+                <button class="pb-btn-small pb-danger" type="button" id="pbResetButton" onclick="window.pbResetScores()">Alle Punkte auf 0 setzen</button>
             </div>
 
             <div class="pb-panel">
@@ -598,7 +603,7 @@ function pickItem() {
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  getFirestore, doc, getDoc, setDoc, updateDoc, collection,
+  initializeFirestore, doc, getDoc, setDoc, updateDoc, collection,
   onSnapshot, serverTimestamp, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -614,7 +619,11 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app);
+// Sofortige Antworten statt möglicherweise gepufferter Streaming-Antworten.
+const db = initializeFirestore(app, {
+  experimentalForceLongPolling: true,
+  experimentalAutoDetectLongPolling: false
+});
 
 let currentUser = null;
 let activeGameId = null;
@@ -636,6 +645,10 @@ const settings = {
 };
 const pendingSettings = new Map();
 const scoreQueues = new Map();
+const playerCards = new Map();
+let lobbyBusy = false;
+let resetBusy = false;
+let authPromise = null;
 
 function setStatus(message, error=false) {
   const el = document.getElementById("pbStatus");
@@ -648,8 +661,24 @@ function show(id, visible) {
   document.getElementById(id)?.classList.toggle("pb-hidden", !visible);
 }
 function requireUser() {
-  if (!currentUser) throw new Error("Die Anmeldung ist noch nicht abgeschlossen. Bitte kurz warten.");
-  return currentUser;
+  if (currentUser) return Promise.resolve(currentUser);
+  if (!authPromise) {
+    authPromise = (async () => {
+      await auth.authStateReady();
+      const user = auth.currentUser || (await signInAnonymously(auth)).user;
+      currentUser = user;
+      return user;
+    })().finally(() => { authPromise = null; });
+  }
+  return authPromise;
+}
+function setLobbyBusy(kind) {
+  lobbyBusy = !!kind;
+  const create = document.getElementById("pbCreateButton");
+  const join = document.getElementById("pbJoinButton");
+  create.disabled = join.disabled = lobbyBusy;
+  create.textContent = kind === "create" ? "Spiel wird erstellt …" : "Spiel erstellen";
+  join.textContent = kind === "join" ? "Beitritt läuft …" : "Beitreten";
 }
 function makeCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -661,89 +690,90 @@ const gameRef = code => doc(db, "games", code);
 const playersRef = code => collection(db, "games", code, "players");
 const playerRef = (code, uid) => doc(db, "games", code, "players", uid);
 
-onAuthStateChanged(auth, async user => {
+onAuthStateChanged(auth, user => {
   currentUser = user;
-  if (!user) {
-    try {
-      await signInAnonymously(auth);
-      setStatus("Anmeldung wird vorbereitet …");
-    } catch (error) {
-      console.error(error);
-      setStatus("Anmeldung fehlgeschlagen: " + error.message, true);
-    }
-  } else {
+  if (user && !lobbyBusy && !activeGameId) {
     setStatus("Mit Firebase verbunden. Du kannst ein Spiel erstellen oder beitreten.");
   }
 });
+requireUser().catch(error => {
+  if (!lobbyBusy) setStatus("Anmeldung fehlgeschlagen: " + error.message, true);
+});
 
 window.pbCreateGame = async function() {
+  if (lobbyBusy || activeGameId) return;
+  const name = document.getElementById("pbHostName").value.trim();
+  if (!name) return alert("Bitte gib deinen Namen ein.");
+  setLobbyBusy("create");
+  setStatus("Spiel wird erstellt … bitte kurz warten.");
   try {
-    const user = requireUser();
-    const name = document.getElementById("pbHostName").value.trim();
-    if (!name) return alert("Bitte gib deinen Namen ein.");
-    setStatus("Spiel wird erstellt …");
+    const user = await requireUser();
     let code = null;
     for (let i=0; i<8; i++) {
       const candidate = makeCode();
       if (!(await getDoc(gameRef(candidate))).exists()) { code = candidate; break; }
     }
     if (!code) throw new Error("Es konnte keine freie Spiel-ID erzeugt werden. Bitte erneut versuchen.");
-    await setDoc(gameRef(code), {
+    const game = {
       code, ownerUid: user.uid, title: "Spielrunde",
       showScores: true, showRanking: true,
       allowPlayersEdit: false, allowQuickEdit: true, allowFreeEdit: true,
       createdAt: serverTimestamp()
-    });
-    await setDoc(playerRef(code, user.uid), {
+    };
+    const player = {
       uid: user.uid, name: name.slice(0,24), score: 0, previousScore: 0,
       createdAt: serverTimestamp(), updatedAt: serverTimestamp()
-    });
-    await enterGame(code);
+    };
+    await setDoc(gameRef(code), game);
+    await setDoc(playerRef(code, user.uid), player);
+    // Daten sind bereits bestätigt; kein zusätzlicher Abruf vor dem Ansichtswechsel.
+    enterGame(code, game, player);
     setStatus("Spiel erstellt. Teile die Spiel-ID mit deinen Mitspielern.");
   } catch (error) {
     console.error(error);
     setStatus("Fehler beim Erstellen: " + error.message, true);
-  }
+  } finally { setLobbyBusy(null); }
 };
 
 window.pbJoinGame = async function() {
+  if (lobbyBusy || activeGameId) return;
+  const code = document.getElementById("pbJoinCode").value.trim().toUpperCase();
+  const name = document.getElementById("pbJoinName").value.trim();
+  if (!/^[A-HJ-NP-Z2-9]{8}$/.test(code)) return alert("Bitte eine gültige 8-stellige Spiel-ID eingeben.");
+  if (!name) return alert("Bitte gib deinen Namen ein.");
+  setLobbyBusy("join");
+  setStatus("Spiel wird gesucht … bitte kurz warten.");
   try {
-    const user = requireUser();
-    const code = document.getElementById("pbJoinCode").value.trim().toUpperCase();
-    const name = document.getElementById("pbJoinName").value.trim();
-    if (!/^[A-HJ-NP-Z2-9]{8}$/.test(code)) return alert("Bitte eine gültige 8-stellige Spiel-ID eingeben.");
-    if (!name) return alert("Bitte gib deinen Namen ein.");
-    setStatus("Spiel wird gesucht …");
+    const user = await requireUser();
     const snap = await getDoc(gameRef(code));
     if (!snap.exists()) return setStatus("Dieses Spiel wurde nicht gefunden. Prüfe die Spiel-ID.", true);
     const existing = await getDoc(playerRef(code, user.uid));
+    let player;
     if (existing.exists()) {
-      await updateDoc(playerRef(code, user.uid), { name: name.slice(0,24), updatedAt: serverTimestamp() });
+      player = { ...existing.data(), name: name.slice(0,24) };
+      await updateDoc(playerRef(code, user.uid), { name: player.name, updatedAt: serverTimestamp() });
     } else {
-      await setDoc(playerRef(code, user.uid), {
-        uid: user.uid, name: name.slice(0,24), score: 0, previousScore: 0,
-        createdAt: serverTimestamp(), updatedAt: serverTimestamp()
-      });
+      player = { uid: user.uid, name: name.slice(0,24), score: 0, previousScore: 0,
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
+      await setDoc(playerRef(code, user.uid), player);
     }
-    await enterGame(code);
+    enterGame(code, snap.data(), player);
     setStatus("Du bist dem Spiel beigetreten.");
   } catch (error) {
     console.error(error);
     setStatus("Beitritt fehlgeschlagen: " + error.message, true);
-  }
+  } finally { setLobbyBusy(null); }
 };
 
-async function enterGame(code) {
+function enterGame(code, game, player) {
   stopListeners();
   const generation = session;
-  const gameSnap = await getDoc(gameRef(code));
-  if (generation !== session) return;
-  if (!gameSnap.exists()) throw new Error("Das Spiel existiert nicht mehr.");
   activeGameId = code;
-  activeGame = gameSnap.data();
+  activeGame = game;
   isHost = activeGame.ownerUid === currentUser.uid;
   players = [];
-  ownPlayer = null;
+  ownPlayer = { ...player, id: player.uid };
+  document.getElementById("pbSettingsStatus").textContent = "Einstellungen werden automatisch gespeichert.";
   show("pbLobby", false);
   show("pbGame", true);
   document.getElementById("pbGameCode").textContent = code;
@@ -823,6 +853,9 @@ function stopListeners() {
   unsubscribeGame = unsubscribeOwn = unsubscribePlayers = null;
   lastPlayersMode = null;
   pendingSettings.clear();
+  resetBusy = false;
+  playerCards.clear();
+  document.getElementById("pbPlayers").replaceChildren();
 }
 
 function syncSettings() {
@@ -830,6 +863,7 @@ function syncSettings() {
   for (const [id, key] of Object.entries(settings)) {
     if (!pendingSettings.has(key)) {
       document.getElementById(id).checked = !!activeGame[key];
+      document.getElementById(id).disabled = false;
     }
   }
 }
@@ -841,16 +875,17 @@ for (const [id, key] of Object.entries(settings)) {
     const generation = session;
     const token = Symbol(key);
     pendingSettings.set(key, token);
+    input.disabled = true;
     const message = document.getElementById("pbSettingsStatus");
     message.textContent = "Speichere Einstellungen …";
     try {
       await updateDoc(gameRef(activeGameId), { [key]: input.checked });
       if (generation !== session) return;
-      if (pendingSettings.get(key) === token) pendingSettings.delete(key);
+      if (pendingSettings.get(key) === token) { pendingSettings.delete(key); input.disabled = false; }
       if (!pendingSettings.size) message.textContent = "Einstellungen gespeichert.";
     } catch (error) {
       if (generation !== session) return;
-      if (pendingSettings.get(key) === token) pendingSettings.delete(key);
+      if (pendingSettings.get(key) === token) { pendingSettings.delete(key); input.disabled = false; }
       syncSettings();
       message.textContent = "Speichern fehlgeschlagen: " + error.message;
     }
@@ -877,78 +912,99 @@ function renderGame() {
     ? (Number(b.score)-Number(a.score))
     : ((a.createdAt?.seconds || 0)-(b.createdAt?.seconds || 0)));
   const list = document.getElementById("pbPlayers");
-  // Eingaben beim Spielleiter auch während Live-Updates beibehalten.
-  const drafts = new Map([...list.querySelectorAll("input[data-player]")].map(el => [el.dataset.player, el.value]));
-  const focused = document.activeElement?.dataset?.player;
-  list.replaceChildren();
+  const myBusy = !!me && (resetBusy || scoreQueues.has(activeGameId + "/" + me.uid));
+  document.getElementById("pbMyPending").textContent = myBusy ? "Wird gespeichert …" : "";
+  document.querySelectorAll("#pbMyControls button").forEach(b => b.disabled = myBusy);
+  document.getElementById("pbResetButton").disabled = resetBusy || scoreQueues.size > 0;
+  // Bestehende Karten nicht bei jedem Snapshot entfernen. So bleibt der
+  // Button auch zwischen touchstart und click erhalten.
+  const relevant = new Set(sorted.map(p => p.uid));
+  for (const [uid, row] of playerCards) {
+    if (!relevant.has(uid)) { row.card.remove(); playerCards.delete(uid); }
+  }
   sorted.forEach((player, index) => {
-    const card = document.createElement("div");
-    card.className = "pb-player";
-    const top = document.createElement("div");
-    top.className = "pb-player-top";
-    const name = document.createElement("strong");
-    name.textContent = (ranked ? (index+1)+". " : "") + (player.name || "Spieler");
-    const score = document.createElement("span");
-    score.className = "pb-score";
-    score.textContent = (isHost || player.uid === currentUser.uid || activeGame.showScores)
-      ? String(player.score ?? 0) + " Punkte" : "•••";
-    top.append(name, score);
-    card.append(top);
-
-    if (isHost) {
-      const controls = document.createElement("div");
-      controls.className = "pb-row";
-      controls.style.marginTop = "10px";
-      [-5,-1,1,5].forEach(delta => {
-        const b = document.createElement("button");
-        b.className = "pb-btn-small " + (delta < 0 ? "pb-danger" : "pb-success");
-        b.textContent = (delta > 0 ? "+" : "") + delta;
-        b.onclick = () => changeScore(player.uid, "delta", delta);
-        controls.append(b);
-      });
-      const input = document.createElement("input");
-      input.type = "number"; input.step = "1"; input.placeholder = "Punktestand festlegen";
-      input.style.maxWidth = "190px";
-      input.dataset.player = player.uid;
-      input.value = drafts.get(player.uid) || "";
-      const set = document.createElement("button");
-      set.className = "pb-btn-small"; set.textContent = "Setzen";
-      set.onclick = () => {
-        const value = Number(input.value);
-        if (input.value.trim() === "" || !Number.isSafeInteger(value)) return alert("Bitte eine ganze Punktzahl eingeben.");
-        changeScore(player.uid, "set", value);
-      };
-      controls.append(input, set);
-      const undo = document.createElement("button");
-      undo.className = "pb-btn-small"; undo.textContent = "↶ Rückgängig";
-      undo.onclick = () => changeScore(player.uid, "undo");
-      controls.append(undo);
-      card.append(controls);
+    let row = playerCards.get(player.uid);
+    if (!row) {
+      const uid = player.uid;
+      const card = document.createElement("div");
+      card.className = "pb-player";
+      const top = document.createElement("div");
+      top.className = "pb-player-top";
+      const name = document.createElement("strong");
+      const score = document.createElement("span");
+      score.className = "pb-score";
+      top.append(name, score);
+      card.append(top);
+      const buttons = [];
+      const pending = document.createElement("div");
+      pending.className = "pb-busy";
+      pending.setAttribute("aria-live","polite");
+      if (isHost) {
+        const controls = document.createElement("div");
+        controls.className = "pb-row";
+        controls.style.marginTop = "10px";
+        [-5,-1,1,5].forEach(delta => {
+          const b = document.createElement("button");
+          b.className = "pb-btn-small " + (delta < 0 ? "pb-danger" : "pb-success");
+          b.textContent = (delta > 0 ? "+" : "") + delta;
+          b.onclick = () => changeScore(uid, "delta", delta);
+          buttons.push(b);
+          controls.append(b);
+        });
+        const input = document.createElement("input");
+        input.type = "number"; input.step = "1"; input.placeholder = "Punktestand festlegen";
+        input.style.maxWidth = "190px";
+        const set = document.createElement("button");
+        set.className = "pb-btn-small"; set.textContent = "Setzen";
+        set.onclick = () => {
+          const value = Number(input.value);
+          if (input.value.trim() === "" || !Number.isSafeInteger(value)) return alert("Bitte eine ganze Punktzahl eingeben.");
+          changeScore(uid, "set", value);
+        };
+        const undo = document.createElement("button");
+        undo.className = "pb-btn-small"; undo.textContent = "↶ Rückgängig";
+        undo.onclick = () => changeScore(uid, "undo");
+        buttons.push(set,undo);
+        controls.append(input,set,undo);
+        card.append(controls);
+      }
+      card.append(pending);
+      row = { card, name, score, buttons, pending };
+      playerCards.set(uid,row);
+      list.append(card);
     }
-    list.append(card);
-    if (focused === player.uid) card.querySelector("input[data-player]")?.focus({preventScroll:true});
+    row.name.textContent = (ranked ? (index+1)+". " : "") + (player.name || "Spieler");
+    row.score.textContent = String(player.score ?? 0) + " Punkte";
+    const busy = resetBusy || scoreQueues.has(activeGameId + "/" + player.uid);
+    row.buttons.forEach(b => b.disabled = busy);
+    row.pending.textContent = busy ? "Wird gespeichert …" : "";
+    // CSS-Ordnung ändert die Rangliste, nicht die DOM-Identität der Buttons.
+    row.card.style.order = index;
   });
-  if (!isHost && !activeGame.showScores && me) {
-    const note = document.createElement("div");
+  let note = document.getElementById("pbHiddenScoresNote");
+  if (!note) {
+    note = document.createElement("div");
+    note.id = "pbHiddenScoresNote";
     note.className = "pb-muted";
+    note.style.order = 99999;
     note.textContent = "Die Punktestände der anderen Spieler sind vom Spielleiter ausgeblendet.";
     list.append(note);
   }
+  note.hidden = isHost || activeGame.showScores || !me;
 }
 
 function changeScore(uid, kind, value) {
-  if (!activeGameId || !currentUser || !activeGame) return;
+  if (!activeGameId || !currentUser || !activeGame || resetBusy) return;
   if (!isHost && (uid !== currentUser.uid || !activeGame.allowPlayersEdit ||
       (kind === "delta" ? !activeGame.allowQuickEdit : kind !== "set" || !activeGame.allowFreeEdit))) return;
   const code = activeGameId;
   const generation = session;
   const key = code + "/" + uid;
   const ref = playerRef(code, uid);
-  // Schnelle Klickfolgen werden pro Spieler nacheinander verarbeitet.
-  const previous = scoreQueues.get(key) || Promise.resolve();
-  const task = previous.catch(() => {}).then(async () => {
+  if (scoreQueues.has(key)) return; // Zweiter Klick während Speichern wird nicht vorgemerkt.
+  const task = Promise.resolve().then(async () => {
     if (generation !== session) return;
-    await runTransaction(db, async tx => {
+    const committed = await runTransaction(db, async tx => {
       const snap = await tx.get(ref);
       if (!snap.exists()) throw new Error("Spieler nicht gefunden.");
       const current = snap.data();
@@ -957,12 +1013,24 @@ function changeScore(uid, kind, value) {
         kind === "undo" ? Number(current.previousScore ?? old) : value;
       if (!Number.isSafeInteger(next) || Math.abs(next) > 1000000000) throw new Error("Ungültiger Punktestand.");
       tx.update(ref, { previousScore: old, score: next, updatedAt: serverTimestamp() });
+      return { old, next };
     });
+    if (generation !== session || !committed) return;
+    // Nach bestätigter Transaktion sofort anzeigen, falls Listener noch alten Stand zeigt.
+    const apply = p => p && p.uid === uid && p.score === committed.old
+      ? { ...p, score: committed.next, previousScore: committed.old } : p;
+    ownPlayer = apply(ownPlayer);
+    players = players.map(apply);
+    setStatus("Punkte gespeichert.");
   }).catch(error => {
     if (generation === session) setStatus("Punkte konnten nicht geändert werden: " + error.message, true);
   });
   scoreQueues.set(key, task);
-  task.finally(() => { if (scoreQueues.get(key) === task) scoreQueues.delete(key); });
+  renderGame(); // Sofort sichtbare Rückmeldung und Sperre.
+  task.finally(() => {
+    if (scoreQueues.get(key) === task) scoreQueues.delete(key);
+    if (generation === session) renderGame();
+  });
   return task;
 }
 window.pbChangeOwn = delta => {
@@ -975,24 +1043,38 @@ window.pbSetOwn = () => {
   if (ownPlayer) changeScore(ownPlayer.uid, "set", value);
 };
 window.pbResetScores = async () => {
-  if (!isHost || !confirm("Wirklich alle Punktestände auf 0 setzen?")) return;
+  if (!isHost || resetBusy || scoreQueues.size || !confirm("Wirklich alle Punktestände auf 0 setzen?")) return;
+  resetBusy = true;
+  renderGame();
   const generation = session;
   const code = activeGameId;
   const ids = [...new Set([...players.map(p => p.uid), ...(ownPlayer ? [ownPlayer.uid] : [])])];
   try {
     await Promise.all(ids.map(uid => scoreQueues.get(code + "/" + uid)));
     if (generation !== session) return;
-    await runTransaction(db, async tx => {
+    const oldScores = await runTransaction(db, async tx => {
       const refs = ids.map(uid => playerRef(code, uid));
       const snaps = await Promise.all(refs.map(ref => tx.get(ref)));
+      const previous = {};
       snaps.forEach((snap,i) => {
-        if (snap.exists()) tx.update(refs[i], {
-          previousScore: Number(snap.data().score || 0), score: 0, updatedAt: serverTimestamp()
-        });
+        if (snap.exists()) {
+          previous[ids[i]] = Number(snap.data().score || 0);
+          tx.update(refs[i], {
+            previousScore: previous[ids[i]], score: 0, updatedAt: serverTimestamp()
+          });
+        }
       });
+      return previous;
     });
-    if (generation === session) setStatus("Alle geladenen Punktestände wurden zurückgesetzt.");
+    if (generation === session) {
+      const apply = p => p && Object.hasOwn(oldScores,p.uid) && p.score === oldScores[p.uid]
+        ? { ...p, score: 0, previousScore: oldScores[p.uid] } : p;
+      ownPlayer = apply(ownPlayer);
+      players = players.map(apply);
+      setStatus("Alle geladenen Punktestände wurden zurückgesetzt.");
+    }
   } catch (error) { setStatus("Zurücksetzen fehlgeschlagen: " + error.message, true); }
+  finally { if (generation === session) { resetBusy = false; renderGame(); } }
 };
 window.pbCopyCode = async () => {
   try {
