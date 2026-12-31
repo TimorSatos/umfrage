@@ -287,6 +287,17 @@ body.tool-open .back { margin-bottom:12px; }
     #scoreboard .pb-score { font-size:26px; }
     #scoreboard .pb-grid { grid-template-columns:minmax(0,1fr); gap:8px; }
 }
+
+/* Freie Punkteingabe: Addition, Subtraktion und absolutes Setzen. */
+#scoreboard .pb-free-entry {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) repeat(3,44px);
+    gap:6px;
+    align-items:center;
+    width:100%;
+}
+#scoreboard .pb-free-entry input { min-width:0; width:100%; min-height:44px; padding:9px 10px; }
+#scoreboard .pb-free-entry button { width:44px; min-height:44px; padding:4px; font-size:24px; line-height:1; }
 </style>
 </head>
 
@@ -317,7 +328,7 @@ body.tool-open .back { margin-bottom:12px; }
 
         <div class="menu-card" onclick="openTool('scoreboard')">
             <div class="emoji">🏆</div>
-            <h2>Punkteboard 7.0</h2>
+            <h2>Punkteboard 8.0</h2>
             <p>Der Spielleiter erstellt ein Spiel. Die anderen joinen über die ID.</p>
         </div>
 
@@ -482,9 +493,11 @@ body.tool-open .back { margin-bottom:12px; }
                         <button class="pb-btn-small pb-success" type="button" onclick="window.pbChangeOwn(1)">+1</button>
                         <button class="pb-btn-small pb-success" type="button" onclick="window.pbChangeOwn(5)">+5</button>
                     </div>
-                    <div id="pbFreeEntry" class="pb-row pb-hidden" style="margin-top:12px">
-                        <input id="pbFreeScore" type="number" step="1" placeholder="Neuen Punktestand eingeben" aria-label="Neuer eigener Punktestand">
-                        <button class="pb-btn-small" type="button" onclick="window.pbSetOwn()">Übernehmen</button>
+                    <div id="pbFreeEntry" class="pb-free-entry pb-hidden" style="margin-top:12px">
+                        <input id="pbFreeScore" type="number" step="1" inputmode="numeric" placeholder="Punkte" aria-label="Punktzahl eingeben">
+                        <button class="pb-btn-small pb-success" type="button" id="pbFreeAdd" title="Eingegebene Punkte addieren" aria-label="Eingegebene Punkte addieren" onclick="window.pbSetOwn('add')">+</button>
+                        <button class="pb-btn-small pb-danger" type="button" id="pbFreeSubtract" title="Eingegebene Punkte abziehen" aria-label="Eingegebene Punkte abziehen" onclick="window.pbSetOwn('subtract')">−</button>
+                        <button class="pb-btn-small" type="button" id="pbFreeSet" title="Als neuen Punktestand übernehmen" aria-label="Als neuen Punktestand übernehmen" onclick="window.pbSetOwn('set')">○</button>
                     </div>
                     <button id="pbOwnUndo" class="pb-btn-small pb-hidden" type="button" onclick="window.pbUndoOwn()">↶ Rückgängig</button>
                 </div>
@@ -1163,16 +1176,27 @@ function renderGame() {
           buttons.push(b);
           controls.append(b);
         });
+        const freeEntry = document.createElement("div");
+        freeEntry.className = "pb-free-entry";
         const input = document.createElement("input");
-        input.type = "number"; input.step = "1"; input.placeholder = "Punktestand festlegen";
-        input.style.maxWidth = "190px";
-        const set = document.createElement("button");
-        set.className = "pb-btn-small"; set.textContent = "Setzen";
-        set.onclick = () => {
-          const value = Number(input.value);
-          if (input.value.trim() === "" || !Number.isSafeInteger(value)) return alert("Bitte eine ganze Punktzahl eingeben.");
-          changeScore(uid, "set", value);
-        };
+        input.type = "number"; input.step = "1"; input.inputMode = "numeric"; input.placeholder = "Punkte";
+        input.setAttribute("aria-label","Punktzahl eingeben");
+        freeEntry.append(input);
+        [
+          ["+", "add", "pb-success", "Eingegebene Punkte addieren"],
+          ["−", "subtract", "pb-danger", "Eingegebene Punkte abziehen"],
+          ["○", "set", "", "Als neuen Punktestand übernehmen"]
+        ].forEach(([symbol, action, color, label]) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "pb-btn-small " + color;
+          button.textContent = symbol;
+          button.title = label;
+          button.setAttribute("aria-label",label);
+          button.onclick = () => applyFreeScore(uid, input, action);
+          buttons.push(button);
+          freeEntry.append(button);
+        });
         const undo = document.createElement("button");
         undo.className = "pb-btn-small"; undo.textContent = "↶ Rückgängig";
         undo.onclick = () => changeScore(uid, "undo");
@@ -1181,8 +1205,8 @@ function renderGame() {
         remove.className = "pb-btn-small pb-danger";
         remove.textContent = "Entfernen";
         remove.onclick = () => removePlayer(uid);
-        buttons.push(set,undo,remove);
-        controls.append(input,set,undo,remove);
+        buttons.push(undo,remove);
+        controls.append(freeEntry,undo,remove);
         card.append(controls);
       }
       card.append(pending);
@@ -1217,7 +1241,8 @@ function renderGame() {
 function changeScore(uid, kind, value) {
   if (!activeGameId || !currentUser || !activeGame || resetBusy || leaveBusy || removingPlayers.has(uid)) return;
   if (!isHost && (uid !== currentUser.uid || !activeGame.allowPlayersEdit ||
-      (kind === "delta" ? !activeGame.allowQuickEdit : kind !== "set" || !activeGame.allowFreeEdit))) return;
+      (kind === "delta" ? !activeGame.allowQuickEdit :
+        !["set", "freeDelta"].includes(kind) || !activeGame.allowFreeEdit))) return;
   const code = activeGameId;
   const generation = session;
   const key = code + "/" + uid;
@@ -1230,7 +1255,7 @@ function changeScore(uid, kind, value) {
       if (!snap.exists()) throw new Error("Spieler nicht gefunden.");
       const current = snap.data();
       const old = Number(current.score || 0);
-      const next = kind === "delta" ? old + value :
+      const next = (kind === "delta" || kind === "freeDelta") ? old + value :
         kind === "undo" ? Number(current.previousScore ?? old) : value;
       if (!Number.isSafeInteger(next) || Math.abs(next) > 1000000000) throw new Error("Ungültiger Punktestand.");
       tx.update(ref, { previousScore: old, score: next, updatedAt: serverTimestamp() });
@@ -1260,11 +1285,15 @@ window.pbUndoOwn = () => {
 window.pbChangeOwn = delta => {
   if (ownPlayer) changeScore(ownPlayer.uid, "delta", delta);
 };
-window.pbSetOwn = () => {
-  const input = document.getElementById("pbFreeScore");
+function applyFreeScore(uid, input, action) {
   const value = Number(input.value);
   if (input.value.trim() === "" || !Number.isSafeInteger(value)) return alert("Bitte eine ganze Punktzahl eingeben.");
-  if (ownPlayer) changeScore(ownPlayer.uid, "set", value);
+  if (action === "add") return changeScore(uid, "freeDelta", value);
+  if (action === "subtract") return changeScore(uid, "freeDelta", -value);
+  if (action === "set") return changeScore(uid, "set", value);
+}
+window.pbSetOwn = (action = "set") => {
+  if (ownPlayer) return applyFreeScore(ownPlayer.uid, document.getElementById("pbFreeScore"), action);
 };
 window.pbResetScores = async () => {
   if (!isHost || resetBusy || scoreQueues.size || removingPlayers.size || !confirm("Wirklich alle Punktestände auf 0 setzen?")) return;
