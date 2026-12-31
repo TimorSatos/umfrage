@@ -317,7 +317,7 @@ body.tool-open .back { margin-bottom:12px; }
 
         <div class="menu-card" onclick="openTool('scoreboard')">
             <div class="emoji">🏆</div>
-            <h2>Punkteboard 5.0</h2>
+            <h2>Punkteboard 6.0</h2>
             <p>Der Spielleiter erstellt ein Spiel. Die anderen joinen über die ID.</p>
         </div>
 
@@ -482,7 +482,7 @@ body.tool-open .back { margin-bottom:12px; }
             </div>
 
             <div class="pb-panel pb-others">
-                <h3>👥 Weitere Spieler</h3>
+                <h3>🏆 Rangliste</h3>
                 <div id="pbPlayers"></div>
             </div>
 
@@ -988,7 +988,7 @@ function renderGame() {
   const ranks = new Map(allSorted.map((p,i) => [p.uid,i+1]));
   document.getElementById("pbMyRank").textContent = ranked && me && allSorted.length > 1
     ? "Platz " + ranks.get(me.uid) + " von " + allSorted.length : "";
-  const sorted = allSorted.filter(p => p.uid !== currentUser.uid);
+  const sorted = allSorted;
   const list = document.getElementById("pbPlayers");
   const myBusy = !!me && (leaveBusy || resetBusy || scoreQueues.has(activeGameId + "/" + me.uid));
   document.getElementById("pbMyPending").textContent = myBusy ? "Wird gespeichert …" : "";
@@ -1017,7 +1017,7 @@ function renderGame() {
       const pending = document.createElement("div");
       pending.className = "pb-busy";
       pending.setAttribute("aria-live","polite");
-      if (isHost) {
+      if (isHost && uid !== currentUser.uid) {
         const controls = document.createElement("div");
         controls.className = "pb-row";
         controls.style.marginTop = "10px";
@@ -1056,7 +1056,7 @@ function renderGame() {
       playerCards.set(uid,row);
       list.append(card);
     }
-    row.name.textContent = (ranked ? ranks.get(player.uid)+". " : "") + (player.name || "Spieler");
+    row.name.textContent = (ranked ? ranks.get(player.uid)+". " : "") + (player.name || "Spieler") + (player.uid === currentUser.uid ? " (Du)" : "");
     row.score.textContent = String(player.score ?? 0) + " Punkte";
     const busy = resetBusy || scoreQueues.has(activeGameId + "/" + player.uid) || removingPlayers.has(player.uid);
     row.buttons.forEach(b => b.disabled = busy);
@@ -1077,7 +1077,7 @@ function renderGame() {
   note.textContent = hiddenScores
     ? "Die Punktestände der anderen Spieler sind vom Spielleiter ausgeblendet."
     : "Noch keine weiteren Spieler in der Runde.";
-  note.hidden = !hiddenScores && sorted.length > 0;
+  note.hidden = !hiddenScores && sorted.some(p => p.uid !== currentUser.uid);
 }
 
 function changeScore(uid, kind, value) {
