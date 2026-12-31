@@ -248,12 +248,51 @@ select, input {
 #scoreboard button:disabled { opacity:.55; cursor:wait; filter:none; transform:none; }
 #scoreboard .pb-busy { color:#fbbf24; font-size:14px; margin-top:8px; }
 #scoreboard #pbPlayers { display:flex; flex-direction:column; }
+
+/* Kompakte Werkzeugansicht – die Startseite bleibt unverändert. */
+body.tool-open .container { padding:12px 16px; }
+body.tool-open .tool { margin-top:0; }
+body.tool-open .back { margin-bottom:12px; }
+#scoreboard { padding:18px; }
+#scoreboard .pb-toolbar { display:flex; align-items:center; gap:14px; }
+#scoreboard .pb-toolbar h2 { margin:0; font-size:23px; }
+#scoreboard .pb-toolbar .back { margin:0; flex:0 0 auto; padding:10px 14px; font-size:15px; }
+#scoreboard #pbStatus { margin:8px 0 12px; font-size:13px; overflow-wrap:anywhere; }
+#scoreboard .pb-intro { grid-column:1/-1; margin:4px 0 0; color:#cbd5e1; }
+#scoreboard .pb-panel { margin:10px 0; padding:15px; }
+#scoreboard .pb-panel h3 { margin:0 0 12px; }
+#scoreboard .pb-own-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px; justify-content:space-between; }
+#scoreboard .pb-own-heading h3 { margin:0; }
+#scoreboard .pb-own-total { display:flex; gap:16px; align-items:center; margin:4px 0; }
+#scoreboard .pb-own-total .result-number { font-size:clamp(48px,12vw,76px); line-height:1.1; min-width:0; }
+#scoreboard #pbMyName { font-size:17px; font-weight:bold; color:#e2e8f0; overflow-wrap:anywhere; }
+#scoreboard #pbMyRank { margin-top:4px; }
+#scoreboard #pbOwnUndo { margin-top:10px; }
+#scoreboard #pbQuickControls { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+#scoreboard #pbQuickControls button { min-height:44px; font-size:17px; padding:9px 5px; }
+#scoreboard .pb-player { margin:4px 0; padding:12px; }
+#scoreboard .pb-busy:empty { display:none; }
+#scoreboard .pb-settings input { flex:0 0 20px; }
+#scoreboard .pb-game-id { margin-bottom:0; }
+#scoreboard .pb-game-id .pb-danger { margin-top:12px; }
+@media(max-width:500px) {
+    body.tool-open .container { padding:8px; }
+    body.tool-open .tool { padding:14px; }
+    #scoreboard .pb-toolbar { gap:10px; }
+    #scoreboard .pb-toolbar h2 { font-size:20px; }
+    #scoreboard .pb-panel { padding:12px; }
+    #scoreboard .pb-own-heading { gap:4px; }
+    #scoreboard .pb-own-total { flex-wrap:wrap; gap:8px 12px; }
+    #scoreboard .pb-code { font-size:26px; letter-spacing:3px; }
+    #scoreboard .pb-score { font-size:26px; }
+    #scoreboard .pb-grid { grid-template-columns:minmax(0,1fr); gap:8px; }
+}
 </style>
 </head>
 
 <body>
 
-<header>
+<header id="toolboxHeader">
     <h1>🧰 Toolbox für Spielerunden</h1>
     <p>Wähle ein Tool aus und leg los!</p>
 </header>
@@ -266,19 +305,21 @@ select, input {
 
         <div class="menu-card" onclick="openTool('dice')">
             <div class="emoji">🎲</div>
-            <h2>Würfel</h2>
+            <h2>Würfel 1.0</h2>
             <p>Würfle mit verschiedenen Würfeln und Seitenzahlen.</p>
         </div>
 
         <div class="menu-card" onclick="openTool('picker')">
             <div class="emoji">🎯</div>
-            <h2>Auswahlhilfe</h2>
+            <h2>Auswahlhilfe 1.0</h2>
             <p>Lass den Zufall aus deiner Liste entscheiden.</p>
         </div>
 
         <div class="menu-card" onclick="openTool('scoreboard')">
             <div class="emoji">🏆</div>
-            <h2>Punkteboard</h2>
+            <h2>Punkteboard 4.0</h2>
+            <p>Spart euch Zettel und Stift.</p>
+            <p>Einer erstellt ein Spiel, andere können joinen.</p>
         </div>
 
     </div>
@@ -388,12 +429,14 @@ select, input {
 
     <!-- PUNKTEBOARD -->
     <div class="tool" id="scoreboard">
-        <button class="back" onclick="backToMenu();">← Zurück</button>
-        <h2>🏆 Punkteboard V 3.0</h2>
-        <p>Erstelle ein Spiel oder tritt mit einer Spiel-ID bei.</p>
+        <div class="pb-toolbar">
+            <button class="back" onclick="backToMenu();">← Zurück</button>
+            <h2>🏆 Punkteboard</h2>
+        </div>
         <div id="pbStatus" class="status" role="status" aria-live="polite">Verbinde mit Firebase …</div>
 
         <div id="pbLobby" class="pb-grid">
+            <p class="pb-intro">Erstelle ein Spiel oder tritt mit einer Spiel-ID bei.</p>
             <div class="pb-panel">
                 <h3>🎮 Neues Spiel erstellen</h3>
                 <label for="pbHostName">Dein Spielername</label>
@@ -411,18 +454,18 @@ select, input {
         </div>
 
         <div id="pbGame" class="pb-hidden">
-            <div class="pb-panel">
-                <div class="pb-muted">Spiel-ID – teile diesen Code mit deinen Mitspielern</div>
-                <div class="pb-row">
-                    <div class="pb-code" id="pbGameCode">--------</div>
-                    <button class="pb-btn-small" type="button" onclick="window.pbCopyCode()">Code kopieren</button>
+            <div class="pb-panel pb-own-panel">
+                <div class="pb-own-heading">
+                    <h3>Mein Punktestand</h3>
+                    <div class="pb-muted" id="pbRole"></div>
                 </div>
-                <div class="pb-muted" id="pbRole"></div>
-            </div>
-            <div class="pb-panel">
-                <h3>Mein Punktestand</h3>
-                <div class="result-number" id="pbMyScore">0</div>
-                <div class="pb-muted" id="pbMyName"></div>
+                <div class="pb-own-total">
+                    <div class="result-number" id="pbMyScore">0</div>
+                    <div>
+                        <div class="pb-muted" id="pbMyName"></div>
+                        <div class="pb-muted" id="pbMyRank"></div>
+                    </div>
+                </div>
                 <div id="pbMyPending" class="pb-busy" aria-live="polite"></div>
                 <div id="pbMyControls" class="pb-hidden">
                     <div id="pbQuickControls" class="pb-row" style="margin-top:12px">
@@ -432,10 +475,16 @@ select, input {
                         <button class="pb-btn-small pb-success" type="button" onclick="window.pbChangeOwn(5)">+5</button>
                     </div>
                     <div id="pbFreeEntry" class="pb-row pb-hidden" style="margin-top:12px">
-                        <input id="pbFreeScore" type="number" step="1" placeholder="Neuen Punktestand eingeben">
+                        <input id="pbFreeScore" type="number" step="1" placeholder="Neuen Punktestand eingeben" aria-label="Neuer eigener Punktestand">
                         <button class="pb-btn-small" type="button" onclick="window.pbSetOwn()">Übernehmen</button>
                     </div>
+                    <button id="pbOwnUndo" class="pb-btn-small pb-hidden" type="button" onclick="window.pbUndoOwn()">↶ Rückgängig</button>
                 </div>
+            </div>
+
+            <div class="pb-panel pb-others">
+                <h3>👥 Weitere Spieler</h3>
+                <div id="pbPlayers"></div>
             </div>
 
             <div id="pbHostSettings" class="pb-panel pb-settings pb-hidden">
@@ -449,15 +498,16 @@ select, input {
                 <button class="pb-btn-small pb-danger" type="button" id="pbResetButton" onclick="window.pbResetScores()">Alle Punkte auf 0 setzen</button>
             </div>
 
-            <div class="pb-panel">
-                <h3>👥 Spieler</h3>
-                <div id="pbPlayers"></div>
-            </div>
-            <div class="pb-row">
+            <div class="pb-panel pb-game-id">
+                <h3>Spiel-ID</h3>
+                <div class="pb-row">
+                    <div class="pb-code" id="pbGameCode">--------</div>
+                    <button class="pb-btn-small" type="button" onclick="window.pbCopyCode()">Code kopieren</button>
+                </div>
                 <button class="pb-btn-small pb-danger" type="button" onclick="window.pbLeaveGame()">Spiel verlassen</button>
             </div>
         </div>
-        <p class="pb-note">Der Spielleiter kann alle Punktestände verwalten. Spieler können nur dann eigene Punkte ändern, wenn dies freigegeben ist.</p>
+
     </div>
 
 </div>
@@ -469,6 +519,9 @@ select, input {
 
 function openTool(tool) {
     document.getElementById("menu").style.display = "none";
+    document.getElementById("toolboxHeader").hidden = true;
+    document.body.classList.add("tool-open");
+    window.scrollTo(0, 0);
 
     document.querySelectorAll(".tool").forEach(el => {
         el.classList.remove("active");
@@ -479,6 +532,9 @@ function openTool(tool) {
 
 function backToMenu() {
     document.getElementById("menu").style.display = "grid";
+    document.getElementById("toolboxHeader").hidden = false;
+    document.body.classList.remove("tool-open");
+    window.scrollTo(0, 0);
 
     document.querySelectorAll(".tool").forEach(el => {
         el.classList.remove("active");
@@ -904,13 +960,18 @@ function renderGame() {
   show("pbQuickControls", canQuick);
   show("pbFreeEntry", canFree);
   show("pbHostSettings", isHost);
+  show("pbOwnUndo", isHost);
 
   const visible = (isHost || activeGame.showScores) ? players.filter(p => p.uid !== currentUser.uid) : [];
   if (me) visible.push(me);
   const ranked = !!activeGame.showRanking && (isHost || !!activeGame.showScores);
-  const sorted = visible.sort((a,b) => ranked
+  const allSorted = visible.sort((a,b) => ranked
     ? (Number(b.score)-Number(a.score))
     : ((a.createdAt?.seconds || 0)-(b.createdAt?.seconds || 0)));
+  const ranks = new Map(allSorted.map((p,i) => [p.uid,i+1]));
+  document.getElementById("pbMyRank").textContent = ranked && me && allSorted.length > 1
+    ? "Platz " + ranks.get(me.uid) + " von " + allSorted.length : "";
+  const sorted = allSorted.filter(p => p.uid !== currentUser.uid);
   const list = document.getElementById("pbPlayers");
   const myBusy = !!me && (resetBusy || scoreQueues.has(activeGameId + "/" + me.uid));
   document.getElementById("pbMyPending").textContent = myBusy ? "Wird gespeichert …" : "";
@@ -973,7 +1034,7 @@ function renderGame() {
       playerCards.set(uid,row);
       list.append(card);
     }
-    row.name.textContent = (ranked ? (index+1)+". " : "") + (player.name || "Spieler");
+    row.name.textContent = (ranked ? ranks.get(player.uid)+". " : "") + (player.name || "Spieler");
     row.score.textContent = String(player.score ?? 0) + " Punkte";
     const busy = resetBusy || scoreQueues.has(activeGameId + "/" + player.uid);
     row.buttons.forEach(b => b.disabled = busy);
@@ -990,7 +1051,11 @@ function renderGame() {
     note.textContent = "Die Punktestände der anderen Spieler sind vom Spielleiter ausgeblendet.";
     list.append(note);
   }
-  note.hidden = isHost || activeGame.showScores || !me;
+  const hiddenScores = !isHost && !activeGame.showScores;
+  note.textContent = hiddenScores
+    ? "Die Punktestände der anderen Spieler sind vom Spielleiter ausgeblendet."
+    : "Noch keine weiteren Spieler in der Runde.";
+  note.hidden = !hiddenScores && sorted.length > 0;
 }
 
 function changeScore(uid, kind, value) {
@@ -1033,6 +1098,9 @@ function changeScore(uid, kind, value) {
   });
   return task;
 }
+window.pbUndoOwn = () => {
+  if (isHost && ownPlayer) changeScore(ownPlayer.uid, "undo");
+};
 window.pbChangeOwn = delta => {
   if (ownPlayer) changeScore(ownPlayer.uid, "delta", delta);
 };
