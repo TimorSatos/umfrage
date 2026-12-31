@@ -1,66 +1,498 @@
-<!doctype html>
+
+<!DOCTYPE html>
 <html lang="de">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Eine ganz neutrale Umfrage</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Toolbox</title>
+
 <style>
-  :root { --bg:#2b2fd6; --text:#fff; --ja:#ffd43b; --nein:#ff8fa3; --ink:#14155c; color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { margin:0; min-height:100vh; min-height:100dvh; display:grid; place-items:center; padding:24px;
-         background:var(--bg); color:var(--text); font-family:"Trebuchet MS",system-ui,sans-serif; text-align:center; overflow-x:hidden; }
-  h1 { font-size:clamp(2rem,8vw,4rem); margin:0 0 2rem; line-height:1.1; }
-  .knoepfe { display:flex; flex-wrap:wrap; gap:16px; justify-content:center; align-items:center; }
-  button { font:inherit; font-weight:bold; color:var(--ink); border:0; border-radius:999px; cursor:pointer;
-           font-size:1.3rem; padding:.7em 1.6em; transition:all .2s; }
-  button:focus-visible { outline:4px solid #fff; outline-offset:3px; }
-  #ja { background:var(--ja); }
-  #nein { background:var(--nein); }
-  p { font-size:1.2rem; min-height:1.5em; margin-top:2rem; }
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #101827;
+    color: white;
+    min-height: 100vh;
+}
+
+header {
+    text-align: center;
+    padding: 35px 15px;
+}
+
+header h1 {
+    font-size: 38px;
+    margin: 0 0 10px;
+}
+
+header p {
+    color: #aab6c8;
+}
+
+.container {
+    max-width: 1000px;
+    margin: auto;
+    padding: 20px;
+}
+
+.menu {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 20px;
+}
+
+.menu-card {
+    background: #1d2b40;
+    padding: 30px;
+    border-radius: 16px;
+    text-align: center;
+    cursor: pointer;
+    border: 2px solid transparent;
+    transition: 0.2s;
+}
+
+.menu-card:hover {
+    border-color: #38bdf8;
+    transform: translateY(-4px);
+}
+
+.menu-card .emoji {
+    font-size: 55px;
+}
+
+.menu-card h2 {
+    margin-bottom: 10px;
+}
+
+.menu-card p {
+    color: #aab6c8;
+}
+
+.tool {
+    display: none;
+    background: #1d2b40;
+    border-radius: 16px;
+    padding: 25px;
+    margin-top: 20px;
+}
+
+.tool.active {
+    display: block;
+}
+
+.back {
+    background: #334155;
+    margin-bottom: 20px;
+}
+
+button {
+    border: none;
+    border-radius: 10px;
+    padding: 14px 22px;
+    font-size: 17px;
+    font-weight: bold;
+    cursor: pointer;
+    background: #0284c7;
+    color: white;
+    transition: 0.2s;
+}
+
+button:hover {
+    filter: brightness(1.15);
+}
+
+.big-button {
+    width: 100%;
+    padding: 22px;
+    font-size: 25px;
+    background: #0ea5e9;
+    margin-top: 20px;
+}
+
+.controls {
+    display: flex;
+    gap: 15px;
+    flex-wrap: wrap;
+    margin: 20px 0;
+}
+
+.control {
+    flex: 1;
+    min-width: 130px;
+}
+
+label {
+    display: block;
+    margin-bottom: 8px;
+    color: #cbd5e1;
+}
+
+select, input {
+    width: 100%;
+    padding: 13px;
+    border-radius: 8px;
+    border: 1px solid #475569;
+    background: #101827;
+    color: white;
+    font-size: 17px;
+}
+
+.result {
+    background: #101827;
+    border-radius: 15px;
+    padding: 30px 15px;
+    margin-top: 20px;
+    text-align: center;
+    min-height: 130px;
+}
+
+.result-number {
+    font-size: 65px;
+    font-weight: bold;
+    color: #38bdf8;
+    overflow-wrap: anywhere;
+}
+
+.result-details {
+    color: #aab6c8;
+    margin-top: 12px;
+}
+
+.add-row {
+    display: flex;
+    gap: 10px;
+    margin: 20px 0;
+}
+
+.add-row input {
+    flex: 1;
+    min-width: 0;
+}
+
+.list {
+    margin-top: 20px;
+}
+
+.list-item {
+    background: #101827;
+    padding: 13px;
+    margin: 8px 0;
+    border-radius: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+}
+
+.delete {
+    background: #dc2626;
+    padding: 8px 12px;
+    font-size: 14px;
+}
+
+.checkbox {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 20px;
+}
+
+.checkbox input {
+    width: 20px;
+    height: 20px;
+}
+
+.status {
+    color: #94a3b8;
+    margin-top: 15px;
+}
+
+@media(max-width: 500px) {
+    header h1 {
+        font-size: 30px;
+    }
+
+    .add-row {
+        flex-direction: column;
+    }
+
+    .result-number {
+        font-size: 48px;
+    }
+}
 </style>
 </head>
+
 <body>
-<main>
-  <h1 id="frage">Ist Timo der Beste? 🤔</h1>
-  <div class="knoepfe">
-    <button id="ja">Ja</button>
-    <button id="nein">Nein</button>
-  </div>
-  <p id="kommentar" aria-live="polite">Deine ehrliche Meinung zählt.</p>
-</main>
+
+<header>
+    <h1>🧰 Toolbox für Spielerunden</h1>
+    <p>Wähle ein Tool aus und leg los!</p>
+</header>
+
+<div class="container">
+
+    <!-- HAUPTMENÜ -->
+
+    <div class="menu" id="menu">
+
+        <div class="menu-card" onclick="openTool('dice')">
+            <div class="emoji">🎲</div>
+            <h2>Würfel</h2>
+            <p>Würfle mit verschiedenen Würfeln und Seitenzahlen.</p>
+        </div>
+
+        <div class="menu-card" onclick="openTool('picker')">
+            <div class="emoji">🎯</div>
+            <h2>Auswahlhilfe</h2>
+            <p>Lass den Zufall aus deiner Liste entscheiden.</p>
+        </div>
+
+    </div>
+
+
+    <!-- WÜRFEL TOOL -->
+
+    <div class="tool" id="dice">
+
+        <button class="back" onclick="backToMenu()">← Zurück</button>
+
+        <h2>🎲 Würfel</h2>
+        <p>Stelle deine Würfel ein und starte den Wurf.</p>
+
+        <div class="controls">
+
+            <div class="control">
+                <label for="diceCount">Anzahl Würfel</label>
+                <select id="diceCount">
+                    <option>1</option>
+                    <option>2</option>
+                    <option>3</option>
+                    <option>4</option>
+                    <option>5</option>
+                    <option>6</option>
+                    <option>10</option>
+                    <option>20</option>
+                </select>
+            </div>
+
+            <div class="control">
+                <label for="diceSides">Würfelseiten</label>
+                <select id="diceSides">
+                    <option value="4">4 Seiten (W4)</option>
+                    <option value="6" selected>6 Seiten (W6)</option>
+                    <option value="8">8 Seiten (W8)</option>
+                    <option value="10">10 Seiten (W10)</option>
+                    <option value="12">12 Seiten (W12)</option>
+                    <option value="20">20 Seiten (W20)</option>
+                    <option value="100">100 Seiten (W100)</option>
+                </select>
+            </div>
+
+        </div>
+
+        <button class="big-button" onclick="rollDice()">
+            🎲 WÜRFELN
+        </button>
+
+        <div class="result">
+            <div class="result-number" id="diceResult">?</div>
+            <div class="result-details" id="diceDetails">
+                Bereit zum Würfeln
+            </div>
+        </div>
+
+    </div>
+
+
+    <!-- AUSWAHL TOOL -->
+
+    <div class="tool" id="picker">
+
+        <button class="back" onclick="backToMenu()">← Zurück</button>
+
+        <h2>🎯 Auswahlhilfe</h2>
+        <p>Füge Einträge hinzu und lass den Zufall entscheiden.</p>
+
+        <div class="add-row">
+            <input
+                type="text"
+                id="newItem"
+                placeholder="Neuen Eintrag eingeben..."
+                onkeydown="if(event.key === 'Enter') addItem()"
+            >
+            <button onclick="addItem()">+ Hinzufügen</button>
+        </div>
+
+        <div class="checkbox">
+            <input type="checkbox" id="removeSelected">
+            <label for="removeSelected">
+                Gewählten Eintrag nach der Auswahl löschen
+            </label>
+        </div>
+
+        <button class="big-button" onclick="pickItem()">
+            🎯 ZUFÄLLIG AUSWÄHLEN
+        </button>
+
+        <div class="result">
+            <div class="result-number" id="pickerResult">
+                ?
+            </div>
+            <div class="result-details" id="pickerDetails">
+                Noch keine Auswahl getroffen
+            </div>
+        </div>
+
+        <div class="list">
+            <h3>Einträge in der Liste</h3>
+            <div id="itemList"></div>
+            <div class="status" id="itemCount">0 Einträge</div>
+        </div>
+
+    </div>
+
+</div>
+
+
 <script>
-  const ja = document.getElementById("ja");
-  const nein = document.getElementById("nein");
-  const kommentar = document.getElementById("kommentar");
-  const sprueche = [
-    "Verklickt? Kann passieren.",
-    "Bist du dir wirklich sicher?",
-    "Denk nochmal in Ruhe nach. 🧐",
-    "Der Ja-Knopf sieht doch viel schöner aus.",
-    "Timo liest hier mit. (Nicht wirklich.)",
-    "Deine Freundschaft wird gerade geprüft …",
-    "Letzte Chance! 😤"
-  ];
-  let klicks = 0;
 
-  nein.addEventListener("click", () => {
-    kommentar.textContent = sprueche[klicks];
-    klicks++;
-    ja.style.fontSize = "min(" + (1.3 + klicks * 0.55) + "rem, 18vw)";
-    nein.style.fontSize = (1.3 - klicks * 0.14) + "rem";
-    if (klicks === sprueche.length) {
-      nein.hidden = true;
-      kommentar.textContent = "„Nein“ ist leider ausverkauft. 🤷";
+// NAVIGATION
+
+function openTool(tool) {
+    document.getElementById("menu").style.display = "none";
+
+    document.querySelectorAll(".tool").forEach(el => {
+        el.classList.remove("active");
+    });
+
+    document.getElementById(tool).classList.add("active");
+}
+
+function backToMenu() {
+    document.getElementById("menu").style.display = "grid";
+
+    document.querySelectorAll(".tool").forEach(el => {
+        el.classList.remove("active");
+    });
+}
+
+
+// WÜRFEL
+
+function rollDice() {
+
+    const count = Number(document.getElementById("diceCount").value);
+    const sides = Number(document.getElementById("diceSides").value);
+
+    let results = [];
+    let total = 0;
+
+    for (let i = 0; i < count; i++) {
+
+        const number = Math.floor(Math.random() * sides) + 1;
+
+        results.push(number);
+        total += number;
     }
-  });
 
-  ja.addEventListener("click", () => {
-    document.getElementById("frage").textContent = "Wussten wir’s doch! 🎉";
-    document.querySelector(".knoepfe").hidden = true;
-    kommentar.textContent = klicks === 0
-      ? "Sofort richtig geantwortet. Vorbildlich."
-      : "Nur " + klicks + "× gezögert. Wir verzeihen dir. 🍺";
-  });
+    document.getElementById("diceResult").textContent = total;
+
+    document.getElementById("diceDetails").textContent =
+        "Einzelergebnisse: " + results.join(" | ") +
+        " · Gesamtsumme: " + total;
+}
+
+
+// AUSWAHLHILFE
+
+let items = [];
+
+function addItem() {
+
+    const input = document.getElementById("newItem");
+    const value = input.value.trim();
+
+    if (value === "") return;
+
+    items.push(value);
+
+    input.value = "";
+
+    updateList();
+}
+
+function updateList() {
+
+    const list = document.getElementById("itemList");
+
+    list.innerHTML = "";
+
+    items.forEach((item, index) => {
+
+        const div = document.createElement("div");
+        div.className = "list-item";
+
+        const span = document.createElement("span");
+        span.textContent = item;
+
+        const button = document.createElement("button");
+        button.className = "delete";
+        button.textContent = "✕";
+        button.title = "Eintrag löschen";
+
+        button.onclick = function() {
+            items.splice(index, 1);
+            updateList();
+        };
+
+        div.appendChild(span);
+        div.appendChild(button);
+
+        list.appendChild(div);
+    });
+
+    document.getElementById("itemCount").textContent =
+        items.length + (items.length === 1 ? " Eintrag" : " Einträge");
+}
+
+function pickItem() {
+
+    if (items.length === 0) {
+
+        document.getElementById("pickerResult").textContent = "!";
+        document.getElementById("pickerDetails").textContent =
+            "Bitte füge zuerst Einträge hinzu.";
+
+        return;
+    }
+
+    const index = Math.floor(Math.random() * items.length);
+    const selected = items[index];
+
+    document.getElementById("pickerResult").textContent = selected;
+
+    if (document.getElementById("removeSelected").checked) {
+
+        items.splice(index, 1);
+
+        document.getElementById("pickerDetails").textContent =
+            "Ausgewählt und aus der Liste entfernt!";
+
+    } else {
+
+        document.getElementById("pickerDetails").textContent =
+            "Zufällig aus " + items.length + " Einträgen ausgewählt.";
+    }
+
+    updateList();
+}
+
 </script>
+
 </body>
 </html>
