@@ -317,9 +317,8 @@ body.tool-open .back { margin-bottom:12px; }
 
         <div class="menu-card" onclick="openTool('scoreboard')">
             <div class="emoji">🏆</div>
-            <h2>Punkteboard 4.0</h2>
-            <p>Spart euch Zettel und Stift.</p>
-            <p>Einer erstellt ein Spiel, andere können joinen.</p>
+            <h2>Punkteboard 5.0</h2>
+            <p>Der Spielleiter erstellt ein Spiel. Die anderen joinen über die ID.</p>
         </div>
 
     </div>
@@ -504,7 +503,7 @@ body.tool-open .back { margin-bottom:12px; }
                     <div class="pb-code" id="pbGameCode">--------</div>
                     <button class="pb-btn-small" type="button" onclick="window.pbCopyCode()">Code kopieren</button>
                 </div>
-                <button class="pb-btn-small pb-danger" type="button" onclick="window.pbLeaveGame()">Spiel verlassen</button>
+                <button class="pb-btn-small pb-danger" type="button" id="pbLeaveButton" onclick="window.pbLeaveGame()">Spiel verlassen</button>
             </div>
         </div>
 
@@ -659,7 +658,7 @@ function pickItem() {
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  initializeFirestore, doc, getDoc, setDoc, updateDoc, collection,
+  initializeFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection,
   onSnapshot, serverTimestamp, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -704,6 +703,8 @@ const scoreQueues = new Map();
 const playerCards = new Map();
 let lobbyBusy = false;
 let resetBusy = false;
+let leaveBusy = false;
+const removingPlayers = new Set();
 let authPromise = null;
 
 function setStatus(message, error=false) {
@@ -828,18 +829,25 @@ function enterGame(code, game, player) {
   activeGame = game;
   isHost = activeGame.ownerUid === currentUser.uid;
   players = [];
-  ownPlayer = { ...player, id: player.uid };
+  ownPlayer = { ...player, id: currentUser.uid, uid: currentUser.uid };
   document.getElementById("pbSettingsStatus").textContent = "Einstellungen werden automatisch gespeichert.";
   show("pbLobby", false);
   show("pbGame", true);
   document.getElementById("pbGameCode").textContent = code;
   document.getElementById("pbRole").textContent = isHost ? "Du bist der Spielleiter." : "Du nimmst als Spieler teil.";
+  const leaveButton = document.getElementById("pbLeaveButton");
+  leaveButton.disabled = false;
+  leaveButton.textContent = isHost ? "Spielansicht verlassen" : "Spiel verlassen";
   syncSettings();
 
   // Der eigene Punktestand hat immer einen unabhängigen Live-Listener.
   unsubscribeOwn = onSnapshot(playerRef(code, currentUser.uid), snap => {
     if (generation !== session) return;
-    ownPlayer = snap.exists() ? { id:snap.id, ...snap.data() } : null;
+    if (!snap.exists() && !isHost && !leaveBusy && !snap.metadata?.fromCache) {
+      exitGameView("Du wurdest aus der Spielrunde entfernt.", true);
+      return;
+    }
+    ownPlayer = snap.exists() ? { ...snap.data(), id:snap.id, uid:snap.id } : null;
     renderGame();
   }, err => {
     if (generation === session) setStatus("Eigener Punktestand konnte nicht geladen werden: " + err.message, true);
@@ -849,8 +857,7 @@ function enterGame(code, game, player) {
   unsubscribeGame = onSnapshot(gameRef(code), snap => {
     if (generation !== session) return;
     if (!snap.exists()) {
-      window.pbLeaveGame();
-      setStatus("Das Spiel wurde beendet.", true);
+      exitGameView("Das Spiel wurde beendet.", true);
       return;
     }
     activeGame = snap.data();
@@ -877,7 +884,7 @@ function updatePlayersSubscription() {
   if (mode !== "all" || !activeGameId) return;
   unsubscribePlayers = onSnapshot(playersRef(activeGameId), snap => {
     if (generation !== listGeneration) return;
-    players = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+    players = snap.docs.map(d => ({ ...d.data(), id:d.id, uid:d.id }));
     renderGame();
   }, err => {
     if (generation !== listGeneration) return;
@@ -910,6 +917,8 @@ function stopListeners() {
   lastPlayersMode = null;
   pendingSettings.clear();
   resetBusy = false;
+  leaveBusy = false;
+  removingPlayers.clear();
   playerCards.clear();
   document.getElementById("pbPlayers").replaceChildren();
 }
@@ -962,8 +971,16 @@ function renderGame() {
   show("pbHostSettings", isHost);
   show("pbOwnUndo", isHost);
 
-  const visible = (isHost || activeGame.showScores) ? players.filter(p => p.uid !== currentUser.uid) : [];
-  if (me) visible.push(me);
+  // Jede gespeicherte Spieler-ID gehört genau einmal in die Rangliste.
+  const roster = new Map();
+  if (isHost || activeGame.showScores) {
+    for (const p of players) {
+      const uid = p.id || p.uid;
+      if (uid && uid !== currentUser.uid) roster.set(uid, { ...p, uid });
+    }
+  }
+  if (me) roster.set(currentUser.uid, { ...me, uid:currentUser.uid });
+  const visible = [...roster.values()];
   const ranked = !!activeGame.showRanking && (isHost || !!activeGame.showScores);
   const allSorted = visible.sort((a,b) => ranked
     ? (Number(b.score)-Number(a.score))
@@ -973,10 +990,10 @@ function renderGame() {
     ? "Platz " + ranks.get(me.uid) + " von " + allSorted.length : "";
   const sorted = allSorted.filter(p => p.uid !== currentUser.uid);
   const list = document.getElementById("pbPlayers");
-  const myBusy = !!me && (resetBusy || scoreQueues.has(activeGameId + "/" + me.uid));
+  const myBusy = !!me && (leaveBusy || resetBusy || scoreQueues.has(activeGameId + "/" + me.uid));
   document.getElementById("pbMyPending").textContent = myBusy ? "Wird gespeichert …" : "";
   document.querySelectorAll("#pbMyControls button").forEach(b => b.disabled = myBusy);
-  document.getElementById("pbResetButton").disabled = resetBusy || scoreQueues.size > 0;
+  document.getElementById("pbResetButton").disabled = resetBusy || scoreQueues.size > 0 || removingPlayers.size > 0;
   // Bestehende Karten nicht bei jedem Snapshot entfernen. So bleibt der
   // Button auch zwischen touchstart und click erhalten.
   const relevant = new Set(sorted.map(p => p.uid));
@@ -1025,8 +1042,13 @@ function renderGame() {
         const undo = document.createElement("button");
         undo.className = "pb-btn-small"; undo.textContent = "↶ Rückgängig";
         undo.onclick = () => changeScore(uid, "undo");
-        buttons.push(set,undo);
-        controls.append(input,set,undo);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "pb-btn-small pb-danger";
+        remove.textContent = "Entfernen";
+        remove.onclick = () => removePlayer(uid);
+        buttons.push(set,undo,remove);
+        controls.append(input,set,undo,remove);
         card.append(controls);
       }
       card.append(pending);
@@ -1036,7 +1058,7 @@ function renderGame() {
     }
     row.name.textContent = (ranked ? ranks.get(player.uid)+". " : "") + (player.name || "Spieler");
     row.score.textContent = String(player.score ?? 0) + " Punkte";
-    const busy = resetBusy || scoreQueues.has(activeGameId + "/" + player.uid);
+    const busy = resetBusy || scoreQueues.has(activeGameId + "/" + player.uid) || removingPlayers.has(player.uid);
     row.buttons.forEach(b => b.disabled = busy);
     row.pending.textContent = busy ? "Wird gespeichert …" : "";
     // CSS-Ordnung ändert die Rangliste, nicht die DOM-Identität der Buttons.
@@ -1059,7 +1081,7 @@ function renderGame() {
 }
 
 function changeScore(uid, kind, value) {
-  if (!activeGameId || !currentUser || !activeGame || resetBusy) return;
+  if (!activeGameId || !currentUser || !activeGame || resetBusy || leaveBusy || removingPlayers.has(uid)) return;
   if (!isHost && (uid !== currentUser.uid || !activeGame.allowPlayersEdit ||
       (kind === "delta" ? !activeGame.allowQuickEdit : kind !== "set" || !activeGame.allowFreeEdit))) return;
   const code = activeGameId;
@@ -1111,7 +1133,7 @@ window.pbSetOwn = () => {
   if (ownPlayer) changeScore(ownPlayer.uid, "set", value);
 };
 window.pbResetScores = async () => {
-  if (!isHost || resetBusy || scoreQueues.size || !confirm("Wirklich alle Punktestände auf 0 setzen?")) return;
+  if (!isHost || resetBusy || scoreQueues.size || removingPlayers.size || !confirm("Wirklich alle Punktestände auf 0 setzen?")) return;
   resetBusy = true;
   renderGame();
   const generation = session;
@@ -1150,12 +1172,68 @@ window.pbCopyCode = async () => {
     setStatus("Spiel-ID wurde kopiert.");
   } catch { alert("Spiel-ID: " + activeGameId); }
 };
-window.pbLeaveGame = () => {
+async function removePlayer(uid) {
+  if (!isHost || !activeGameId || uid === currentUser.uid || resetBusy ||
+      removingPlayers.has(uid) || scoreQueues.has(activeGameId + "/" + uid)) return;
+  const player = players.find(p => (p.id || p.uid) === uid);
+  if (!player || !confirm((player.name || "Spieler") + " aus der Runde entfernen? Der Punktestand dieses Spielers wird gelöscht.")) return;
+  const generation = session;
+  const code = activeGameId;
+  removingPlayers.add(uid);
+  renderGame();
+  try {
+    await deleteDoc(playerRef(code, uid));
+    if (generation !== session) return;
+    players = players.filter(p => (p.id || p.uid) !== uid);
+    setStatus("Spieler entfernt.");
+  } catch (error) {
+    if (generation === session) setStatus("Entfernen fehlgeschlagen: " + error.message, true);
+  } finally {
+    if (generation === session) {
+      removingPlayers.delete(uid);
+      renderGame();
+    }
+  }
+}
+
+function exitGameView(message, error=false) {
   stopListeners();
   activeGameId = null; activeGame = null; players = []; ownPlayer = null; isHost = false;
   show("pbGame", false);
   show("pbLobby", true);
-  setStatus("Du hast die Spielansicht verlassen. Du kannst erneut beitreten.");
+  setStatus(message, error);
+}
+window.pbLeaveGame = async () => {
+  if (!activeGameId || leaveBusy) return;
+  if (isHost) {
+    // Der Spielleiter behält seinen Punktestand und die Leitung bei einer Rückkehr.
+    exitGameView("Du hast die Spielansicht verlassen. Du kannst erneut beitreten.");
+    return;
+  }
+  if (!confirm("Spiel verlassen? Dein Punktestand wird aus dieser Runde entfernt.")) return;
+  const generation = session;
+  const code = activeGameId;
+  const uid = currentUser.uid;
+  const button = document.getElementById("pbLeaveButton");
+  leaveBusy = true;
+  button.disabled = true;
+  button.textContent = "Wird verlassen …";
+  renderGame();
+  try {
+    await scoreQueues.get(code + "/" + uid);
+    if (generation !== session) return;
+    await deleteDoc(playerRef(code, uid));
+    if (generation === session) exitGameView("Du hast die Spielrunde verlassen.");
+  } catch (error) {
+    if (generation === session) setStatus("Verlassen fehlgeschlagen: " + error.message, true);
+  } finally {
+    if (generation === session) {
+      leaveBusy = false;
+      button.disabled = false;
+      button.textContent = "Spiel verlassen";
+      renderGame();
+    }
+  }
 };
 </script>
 
