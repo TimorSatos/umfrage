@@ -317,7 +317,7 @@ body.tool-open .back { margin-bottom:12px; }
 
         <div class="menu-card" onclick="openTool('scoreboard')">
             <div class="emoji">🏆</div>
-            <h2>Punkteboard 6.0</h2>
+            <h2>Punkteboard 7.0</h2>
             <p>Der Spielleiter erstellt ein Spiel. Die anderen joinen über die ID.</p>
         </div>
 
@@ -433,6 +433,15 @@ body.tool-open .back { margin-bottom:12px; }
             <h2>🏆 Punkteboard</h2>
         </div>
         <div id="pbStatus" class="status" role="status" aria-live="polite">Verbinde mit Firebase …</div>
+
+        <div id="pbResumeActions" class="pb-panel pb-hidden">
+            <h3>Gespeicherte Spielrunde</h3>
+            <p class="pb-muted" id="pbResumeInfo"></p>
+            <div class="pb-row">
+                <button class="pb-btn-small" id="pbResumeButton" type="button" onclick="window.pbResumeGame()">Erneut verbinden</button>
+                <button class="pb-btn-small" type="button" onclick="window.pbCancelResume()">Abbrechen</button>
+            </div>
+        </div>
 
         <div id="pbLobby" class="pb-grid">
             <p class="pb-intro">Erstelle ein Spiel oder tritt mit einer Spiel-ID bei.</p>
@@ -658,7 +667,7 @@ function pickItem() {
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  initializeFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection,
+  initializeFirestore, doc, getDoc, getDocFromServer, setDoc, updateDoc, deleteDoc, collection,
   onSnapshot, serverTimestamp, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -706,6 +715,48 @@ let resetBusy = false;
 let leaveBusy = false;
 const removingPlayers = new Set();
 let authPromise = null;
+const GAME_STORAGE_KEY = "timonster.toolbox.punkteboard.activeGame";
+let resumeAttempt = 0;
+let resumeTimer = null;
+let resumeInProgress = false;
+
+function readRememberedGame() {
+  try {
+    let raw;
+    try { raw = localStorage.getItem(GAME_STORAGE_KEY); }
+    catch { raw = sessionStorage.getItem(GAME_STORAGE_KEY); }
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    return saved && /^[A-HJ-NP-Z2-9]{8}$/.test(saved.code) &&
+      typeof saved.uid === "string" && saved.uid.length > 0 ? saved : null;
+  } catch { return null; }
+}
+
+function rememberGame(code, uid) {
+  const raw = JSON.stringify({ code, uid });
+  try { localStorage.setItem(GAME_STORAGE_KEY, raw); }
+  catch {
+    try { sessionStorage.setItem(GAME_STORAGE_KEY, raw); } catch { /* Browser blockiert Speicherung. */ }
+  }
+}
+
+function forgetGame(expected) {
+  // Andere Tabs dürfen ihre neuere Spielrunde nicht durch unser Verlassen verlieren.
+  const saved = readRememberedGame();
+  if (expected && (!saved || saved.code !== expected.code || saved.uid !== expected.uid)) return;
+  try { localStorage.removeItem(GAME_STORAGE_KEY); } catch {}
+  try { sessionStorage.removeItem(GAME_STORAGE_KEY); } catch {}
+}
+
+function cancelResume(clearRemembered=true) {
+  ++resumeAttempt;
+  clearTimeout(resumeTimer);
+  resumeTimer = null;
+  if (resumeInProgress) setLobbyBusy(null);
+  resumeInProgress = false;
+  show("pbResumeActions", false);
+  if (clearRemembered) forgetGame();
+}
 
 function setStatus(message, error=false) {
   const el = document.getElementById("pbStatus");
@@ -749,18 +800,97 @@ const playerRef = (code, uid) => doc(db, "games", code, "players", uid);
 
 onAuthStateChanged(auth, user => {
   currentUser = user;
-  if (user && !lobbyBusy && !activeGameId) {
+  if (user && !lobbyBusy && !activeGameId && !readRememberedGame()) {
     setStatus("Mit Firebase verbunden. Du kannst ein Spiel erstellen oder beitreten.");
   }
 });
-requireUser().catch(error => {
-  if (!lobbyBusy) setStatus("Anmeldung fehlgeschlagen: " + error.message, true);
+async function resumeGame() {
+  const saved = readRememberedGame();
+  if (!saved || lobbyBusy || activeGameId || resumeInProgress) return;
+  const attempt = ++resumeAttempt;
+  clearTimeout(resumeTimer);
+  resumeTimer = null;
+  resumeInProgress = true;
+  setLobbyBusy("resume");
+  show("pbResumeActions", true);
+  const retry = document.getElementById("pbResumeButton");
+  retry.disabled = true;
+  retry.textContent = "Verbinde …";
+  document.getElementById("pbResumeInfo").textContent = "Spiel-ID: " + saved.code + " · Verbindung wird wiederhergestellt.";
+  setStatus("Dein Spiel wird wiederhergestellt …");
+  let retryLater = false;
+  try {
+    const user = await requireUser();
+    if (attempt !== resumeAttempt) return;
+    if (user.uid !== saved.uid) {
+      forgetGame(saved);
+      show("pbResumeActions", false);
+      setStatus("Deine bisherige Browser-Anmeldung ist nicht mehr verfügbar. Bitte tritt manuell bei.", true);
+      return;
+    }
+    // Nur lesen, niemals beim Wiederverbinden ein neues Spiel oder einen neuen Spieler anlegen.
+    // Serverdaten verhindern das Wiederherstellen eines bereits gelöschten Teilnehmers aus dem Cache.
+    const game = await getDocFromServer(gameRef(saved.code));
+    if (attempt !== resumeAttempt) return;
+    if (!game.exists()) {
+      forgetGame(saved);
+      show("pbResumeActions", false);
+      setStatus("Die gespeicherte Spielrunde existiert nicht mehr.", true);
+      return;
+    }
+    const player = await getDocFromServer(playerRef(saved.code, user.uid));
+    if (attempt !== resumeAttempt) return;
+    if (!player.exists()) {
+      forgetGame(saved);
+      show("pbResumeActions", false);
+      setStatus("Du bist nicht mehr Teilnehmer dieser Runde. Eine automatische Wiederverbindung ist nicht möglich.", true);
+      return;
+    }
+    enterGame(saved.code, game.data(), player.data());
+    show("pbResumeActions", false);
+    setStatus("Wieder verbunden – dein Punktestand ist aktuell.");
+  } catch (error) {
+    if (attempt !== resumeAttempt) return;
+    const temporary = ["unavailable", "deadline-exceeded", "aborted", "auth/network-request-failed"].includes(error.code);
+    retryLater = temporary;
+    document.getElementById("pbResumeInfo").textContent = "Spiel-ID: " + saved.code + " · " +
+      (temporary ? "Verbindung momentan nicht verfügbar. Dein Spiel bleibt gespeichert." : "Wiederverbindung fehlgeschlagen: " + error.message);
+    setStatus(temporary ? "Warte auf die Verbindung …" : "Wiederverbindung fehlgeschlagen. Du kannst es erneut versuchen.", true);
+  } finally {
+    if (attempt === resumeAttempt) {
+      resumeInProgress = false;
+      setLobbyBusy(null);
+      retry.disabled = false;
+      retry.textContent = "Erneut verbinden";
+      if (retryLater && navigator.onLine !== false) {
+        resumeTimer = setTimeout(() => resumeGame(), 15000);
+      }
+    }
+  }
+}
+
+window.pbResumeGame = () => resumeGame();
+window.pbCancelResume = () => {
+  cancelResume();
+  setStatus("Wiederverbindung abgebrochen. Du kannst ein Spiel erstellen oder beitreten.");
+};
+window.addEventListener("online", () => {
+  if (!activeGameId && readRememberedGame()) resumeGame();
 });
+if (readRememberedGame()) {
+  openTool("scoreboard");
+  resumeGame();
+} else {
+  requireUser().catch(error => {
+    if (!lobbyBusy) setStatus("Anmeldung fehlgeschlagen: " + error.message, true);
+  });
+}
 
 window.pbCreateGame = async function() {
   if (lobbyBusy || activeGameId) return;
   const name = document.getElementById("pbHostName").value.trim();
   if (!name) return alert("Bitte gib deinen Namen ein.");
+  cancelResume();
   setLobbyBusy("create");
   setStatus("Spiel wird erstellt … bitte kurz warten.");
   try {
@@ -798,6 +928,7 @@ window.pbJoinGame = async function() {
   const name = document.getElementById("pbJoinName").value.trim();
   if (!/^[A-HJ-NP-Z2-9]{8}$/.test(code)) return alert("Bitte eine gültige 8-stellige Spiel-ID eingeben.");
   if (!name) return alert("Bitte gib deinen Namen ein.");
+  cancelResume();
   setLobbyBusy("join");
   setStatus("Spiel wird gesucht … bitte kurz warten.");
   try {
@@ -827,6 +958,7 @@ function enterGame(code, game, player) {
   const generation = session;
   activeGameId = code;
   activeGame = game;
+  rememberGame(code, currentUser.uid);
   isHost = activeGame.ownerUid === currentUser.uid;
   players = [];
   ownPlayer = { ...player, id: currentUser.uid, uid: currentUser.uid };
@@ -843,6 +975,7 @@ function enterGame(code, game, player) {
   // Der eigene Punktestand hat immer einen unabhängigen Live-Listener.
   unsubscribeOwn = onSnapshot(playerRef(code, currentUser.uid), snap => {
     if (generation !== session) return;
+    if (!snap.exists() && snap.metadata?.fromCache) return;
     if (!snap.exists() && !isHost && !leaveBusy && !snap.metadata?.fromCache) {
       exitGameView("Du wurdest aus der Spielrunde entfernt.", true);
       return;
@@ -857,6 +990,7 @@ function enterGame(code, game, player) {
   unsubscribeGame = onSnapshot(gameRef(code), snap => {
     if (generation !== session) return;
     if (!snap.exists()) {
+      if (snap.metadata?.fromCache) return;
       exitGameView("Das Spiel wurde beendet.", true);
       return;
     }
@@ -1197,6 +1331,9 @@ async function removePlayer(uid) {
 }
 
 function exitGameView(message, error=false) {
+  const saved = { code: activeGameId, uid: currentUser?.uid };
+  forgetGame(saved);
+  cancelResume(false);
   stopListeners();
   activeGameId = null; activeGame = null; players = []; ownPlayer = null; isHost = false;
   show("pbGame", false);
